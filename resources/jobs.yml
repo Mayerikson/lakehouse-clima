@@ -1,0 +1,99 @@
+# resources/jobs.yml
+resources:
+  jobs:
+    pipeline_clima:
+      name: "Pipeline Lakehouse Clima"
+      description: "Pipeline completo de extração, transformação e agregação de dados climáticos das capitais brasileiras"
+      
+      max_concurrent_runs: 1
+      
+      job_clusters:
+        - job_cluster_key: "cluster_clima"
+          new_cluster:
+            spark_version: "14.3.x-scala2.12"
+            node_type_id: "i3.xlarge"
+            num_workers: 2
+            spark_conf:
+              "spark.databricks.delta.preview.enabled": "true"
+              "spark.sql.adaptive.enabled": "true"
+            custom_tags:
+              projeto: "lakehouse_clima"
+              ambiente: "desenvolvimento"
+      
+      timeout_seconds: 7200
+      
+      tasks:
+        # TASK 1: Extração da API para todas as cidades
+        - task_key: "extracao"
+          description: "Extrai dados climáticos da API Open-Meteo para todas as capitais"
+          job_cluster_key: "cluster_clima"
+          
+          for_each_task:
+            inputs: "[\"São Paulo\",\"Rio de Janeiro\",\"Belo Horizonte\",\"Brasília\",\"Salvador\",\"Fortaleza\",\"Manaus\",\"Curitiba\",\"Recife\",\"Porto Alegre\",\"Belém\",\"Goiânia\",\"Guarulhos\",\"Campinas\",\"São Luís\",\"Maceió\",\"Natal\",\"Campo Grande\",\"João Pessoa\",\"Teresina\",\"São Bernardo do Campo\",\"Nova Iguaçu\",\"Cuiabá\",\"Florianópolis\",\"Aracaju\",\"Vitória\",\"Macapá\"]"
+            concurrency: 5
+            task:
+              task_key: "extracao_cidade"
+              notebook_task:
+                notebook_path: "../src/notebooks/01_extracao"
+                base_parameters:
+                  cidade: "{{input}}"
+              timeout_seconds: 600
+              max_retries: 2
+              min_retry_interval_millis: 30000
+
+        # TASK 2: Ingestão Bronze para todas as cidades
+        - task_key: "bronze"
+          description: "Processa dados brutos e carrega na camada Bronze"
+          depends_on:
+            - task_key: "extracao"
+          job_cluster_key: "cluster_clima"
+          
+          for_each_task:
+            inputs: "[\"São Paulo\",\"Rio de Janeiro\",\"Belo Horizonte\",\"Brasília\",\"Salvador\",\"Fortaleza\",\"Manaus\",\"Curitiba\",\"Recife\",\"Porto Alegre\",\"Belém\",\"Goiânia\",\"Guarulhos\",\"Campinas\",\"São Luís\",\"Maceió\",\"Natal\",\"Campo Grande\",\"João Pessoa\",\"Teresina\",\"São Bernardo do Campo\",\"Nova Iguaçu\",\"Cuiabá\",\"Florianópolis\",\"Aracaju\",\"Vitória\",\"Macapá\"]"
+            concurrency: 10
+            task:
+              task_key: "bronze_cidade"
+              notebook_task:
+                notebook_path: "../src/notebooks/02_bronze"
+                base_parameters:
+                  cidade: "{{input}}"
+              timeout_seconds: 300
+              max_retries: 2
+              min_retry_interval_millis: 30000
+
+        # TASK 3: Transformação Silver
+        - task_key: "silver"
+          description: "Consolida, limpa e valida dados na camada Silver"
+          depends_on:
+            - task_key: "bronze"
+          job_cluster_key: "cluster_clima"
+          
+          notebook_task:
+            notebook_path: "../src/notebooks/04_silver"
+          
+          timeout_seconds: 1800
+          max_retries: 1
+          min_retry_interval_millis: 60000
+
+        # TASK 4: Agregações Gold
+        - task_key: "gold"
+          description: "Cria tabelas agregadas na camada Gold"
+          depends_on:
+            - task_key: "silver"
+          job_cluster_key: "cluster_clima"
+          
+          notebook_task:
+            notebook_path: "../src/notebooks/05_gold"
+          
+          timeout_seconds: 900
+          max_retries: 1
+          min_retry_interval_millis: 60000
+
+      email_notifications:
+        on_failure:
+          - "${workspace.current_user.userName}"
+
+      tags:
+        projeto: "lakehouse_clima"
+        camadas: "bronze,silver,gold"
+        fonte: "open-meteo-api"
