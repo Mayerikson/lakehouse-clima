@@ -1,234 +1,185 @@
 # Databricks notebook source
-# ============================================================
-# BRONZE: Ingestão de Dados Climáticos (Parametrizado)
-# ============================================================
-
-# COMMAND ----------
 # MAGIC %md
-# MAGIC ## Configuração do Widget
+# MAGIC # Bronze — leitura da landing
+# MAGIC
+# MAGIC O mesmo notebook atende uma cidade ou todas. O nome da pasta e da tabela é calculado a partir do parâmetro.
 
 # COMMAND ----------
-# Criar widget para seleção da cidade
-dbutils.widgets.dropdown(
-    "cidade",
-    "São Paulo",
-    [
-        "São Paulo", "Rio de Janeiro", "Belo Horizonte", "Brasília",
-        "Salvador", "Fortaleza", "Manaus", "Curitiba", "Recife",
-        "Porto Alegre", "Belém", "Goiânia", "Guarulhos", "Campinas",
-        "São Luís", "Maceió", "Natal", "Campo Grande", "João Pessoa",
-        "Teresina", "São Bernardo do Campo", "Nova Iguaçu", "Cuiabá",
-        "Florianópolis", "Aracaju", "Vitória", "Macapá"
-    ],
-    "Cidade"
+
+import unicodedata
+
+from pyspark.sql.functions import (
+    arrays_zip,
+    col,
+    current_timestamp,
+    explode,
+    lit,
+    to_date,
+    to_timestamp,
 )
 
 # COMMAND ----------
-# MAGIC %md
-# MAGIC ## Importar Bibliotecas e Definir Parâmetros
+
+CIDADES = [
+    "São Paulo", "Rio de Janeiro", "Belo Horizonte", "Brasília",
+    "Salvador", "Fortaleza", "Manaus", "Curitiba", "Recife",
+    "Porto Alegre", "Belém", "Goiânia", "Porto Velho", "Rio Branco",
+    "Boa Vista", "Palmas", "São Luís", "Maceió", "Natal",
+    "Campo Grande", "João Pessoa", "Teresina", "Cuiabá",
+    "Florianópolis", "Aracaju", "Vitória", "Macapá",
+]
+
+dbutils.widgets.dropdown("cidade", "TODAS", ["TODAS"] + CIDADES, "Cidade")
+dbutils.widgets.text("cidade_execucao", "TODAS", "Cidade do Job")
+dbutils.widgets.text("data_inicio", "2023-01-01", "Data inicial")
+dbutils.widgets.text("data_fim", "2025-12-31", "Data final")
+
+cidade_param = dbutils.widgets.get("cidade").strip()
+data_inicio = dbutils.widgets.get("data_inicio").strip()
+data_fim = dbutils.widgets.get("data_fim").strip()
 
 # COMMAND ----------
-from pyspark.sql.functions import col, explode, arrays_zip, to_date, current_timestamp, lit
-from pyspark.sql.types import StructType, StructField, StringType, DoubleType, IntegerType, TimestampType, DateType, ArrayType
-import json
 
-# Obter parâmetro do widget
-cidade_selecionada = dbutils.widgets.get("cidade")
-cidade_normalizada = cidade_selecionada.replace(" ", "_").lower()
+def normalizar_nome(nome):
+    sem_acento = unicodedata.normalize("NFKD", nome).encode("ascii", "ignore").decode("ascii")
+    return sem_acento.lower().replace(" ", "_")
 
-print(f"Processando cidade: {cidade_selecionada}")
-print(f"Nome normalizado: {cidade_normalizada}")
 
-# COMMAND ----------
-# MAGIC %md
-# MAGIC ## Localizar Arquivo JSON Mais Recente
+def carregar_cidade(cidade):
+    nome_tabela = normalizar_nome(cidade)
+    tabela = f"clima.bronze.clima_{nome_tabela}"
+    pasta = f"/Volumes/clima/bronze/landing/{nome_tabela}"
 
-# COMMAND ----------
-# Caminho da pasta da cidade no volume
-pasta_cidade = f"/Volumes/clima/bronze/landing/{cidade_normalizada}"
+    arquivos = [arquivo for arquivo in dbutils.fs.ls(pasta) if arquivo.name.endswith(".json")]
+    if not arquivos:
+        raise FileNotFoundError(f"Nenhum JSON encontrado na landing de {cidade}: {pasta}")
 
-# Listar arquivos da pasta
-try:
-    arquivos = dbutils.fs.ls(pasta_cidade)
-    # Ordenar por nome (que contém timestamp) e pegar o mais recente
-    arquivo_mais_recente = sorted(arquivos, key=lambda x: x.name, reverse=True)[0]
-    caminho_json = arquivo_mais_recente.path
-    print(f"Arquivo mais recente: {arquivo_mais_recente.name}")
-    print(f"Caminho completo: {caminho_json}")
-except Exception as e:
-    raise Exception(f"Erro ao localizar arquivos para {cidade_selecionada}: {str(e)}")
+    arquivo_recente = sorted(arquivos, key=lambda item: item.name)[-1]
+    bruto = spark.read.option("multiLine", "true").json(arquivo_recente.path)
 
-# COMMAND ----------
-# MAGIC %md
-# MAGIC ## Ler e Processar JSON
+    metadados = bruto.select(
+        "cidade", "latitude", "longitude", "data_extracao", "dias_recebidos"
+    ).first()
 
-# COMMAND ----------
-# Ler o arquivo JSON
-df_raw = spark.read.option("multiline", "true").json(caminho_json)
+    if metadados["cidade"] != cidade:
+        raise ValueError(f"O arquivo {arquivo_recente.path} pertence a outra cidade.")
 
-# Exibir schema do JSON
-print("Schema do JSON:")
-df_raw.printSchema()
+    dados = bruto.select(
+        col("cidade"),
+        col("latitude"),
+        col("longitude"),
+        col("data_extracao"),
+        explode(
+            arrays_zip(
+                col("dados_climaticos.daily.time").alias("data"),
+                col("dados_climaticos.daily.temperature_2m_max").alias("temperatura_max"),
+                col("dados_climaticos.daily.precipitation_sum").alias("precipitacao"),
+                col("dados_climaticos.daily.weather_code").alias("codigo_tempo"),
+            )
+        ).alias("dia"),
+    ).select(
+        col("cidade"),
+        col("latitude").cast("double").alias("latitude"),
+        col("longitude").cast("double").alias("longitude"),
+        to_date(col("dia.data")).alias("data"),
+        col("dia.temperatura_max").cast("double").alias("temperatura_max"),
+        col("dia.precipitacao").cast("double").alias("precipitacao"),
+        col("dia.codigo_tempo").cast("int").alias("codigo_tempo"),
+        to_date(to_timestamp(col("data_extracao"))).alias("data_extracao_arquivo"),
+        current_timestamp().alias("data_carga_bronze"),
+    ).filter(
+        (col("data") >= lit(data_inicio).cast("date"))
+        & (col("data") <= lit(data_fim).cast("date"))
+    )
 
-# Mostrar metadados
-print("\nMetadados:")
-df_raw.select("cidade", "data_extracao", "dias_esperados", "dias_recebidos").show(truncate=False)
-
-# COMMAND ----------
-# MAGIC %md
-# MAGIC ## Explodir Arrays em Linhas
-
-# COMMAND ----------
-# Extrair arrays do campo dados_climaticos.daily
-df_exploded = df_raw.select(
-    col("cidade"),
-    col("latitude"),
-    col("longitude"),
-    col("data_extracao"),
-    col("periodo_inicio"),
-    col("periodo_fim"),
-    col("dias_esperados"),
-    col("dias_recebidos"),
-    # Explodir os arrays diários em linhas
-    explode(
-        arrays_zip(
-            col("dados_climaticos.daily.time").alias("data"),
-            col("dados_climaticos.daily.temperature_2m_max").alias("temperatura_max"),
-            col("dados_climaticos.daily.precipitation_sum").alias("precipitacao"),
-            col("dados_climaticos.daily.weather_code").alias("codigo_tempo")
+    total_arquivo = int(metadados["dias_recebidos"])
+    total_origem = dados.count()
+    if total_origem != total_arquivo:
+        raise ValueError(
+            f"{cidade}: o JSON informa {total_arquivo} dias, mas a Bronze preparou {total_origem} linhas."
         )
-    ).alias("daily")
-).select(
-    col("cidade"),
-    col("latitude"),
-    col("longitude"),
-    to_date(col("daily.data")).alias("data"),
-    col("daily.temperatura_max").cast("double").alias("temperatura_max"),
-    col("daily.precipitacao").cast("double").alias("precipitacao"),
-    col("daily.codigo_tempo").cast("int").alias("codigo_tempo"),
-    to_date(col("data_extracao")).alias("data_extracao_arquivo"),
-    current_timestamp().alias("data_carga_bronze")
-)
 
-print(f"Total de linhas processadas: {df_exploded.count()}")
-df_exploded.show(5)
+    spark.sql(f"""
+        CREATE TABLE IF NOT EXISTS {tabela} (
+            cidade STRING COMMENT 'Capital brasileira consultada',
+            latitude DOUBLE COMMENT 'Latitude em graus decimais',
+            longitude DOUBLE COMMENT 'Longitude em graus decimais',
+            data DATE COMMENT 'Data da observação diária',
+            temperatura_max DOUBLE COMMENT 'Temperatura máxima diária em graus Celsius',
+            precipitacao DOUBLE COMMENT 'Precipitação acumulada no dia em milímetros',
+            codigo_tempo INT COMMENT 'Código meteorológico WMO',
+            data_extracao_arquivo DATE COMMENT 'Data em que o arquivo foi extraído da API',
+            data_carga_bronze TIMESTAMP COMMENT 'Momento da gravação na Bronze'
+        )
+        USING DELTA
+        COMMENT 'Dados diários da Open-Meteo para {cidade}. Grão: cidade e dia.'
+    """)
 
-# COMMAND ----------
-# MAGIC %md
-# MAGIC ## Criar ou Atualizar Tabela Bronze
+    dados.createOrReplaceTempView("origem_bronze")
 
-# COMMAND ----------
-# Nome da tabela bronze (uma por cidade)
-tabela_bronze = f"clima.bronze.clima_{cidade_normalizada}"
+    spark.sql(f"""
+        MERGE INTO {tabela} AS destino
+        USING origem_bronze AS origem
+        ON destino.cidade = origem.cidade
+           AND destino.data = origem.data
+        WHEN MATCHED AND origem.data_extracao_arquivo > destino.data_extracao_arquivo
+          THEN UPDATE SET
+            destino.latitude = origem.latitude,
+            destino.longitude = origem.longitude,
+            destino.temperatura_max = origem.temperatura_max,
+            destino.precipitacao = origem.precipitacao,
+            destino.codigo_tempo = origem.codigo_tempo,
+            destino.data_extracao_arquivo = origem.data_extracao_arquivo,
+            destino.data_carga_bronze = origem.data_carga_bronze
+        WHEN NOT MATCHED THEN INSERT (
+            cidade, latitude, longitude, data, temperatura_max, precipitacao,
+            codigo_tempo, data_extracao_arquivo, data_carga_bronze
+        ) VALUES (
+            origem.cidade, origem.latitude, origem.longitude, origem.data,
+            origem.temperatura_max, origem.precipitacao, origem.codigo_tempo,
+            origem.data_extracao_arquivo, origem.data_carga_bronze
+        )
+    """)
 
-# Criar tabela se não existir
-spark.sql(f"""
-CREATE TABLE IF NOT EXISTS {tabela_bronze} (
-    cidade STRING,
-    latitude DOUBLE,
-    longitude DOUBLE,
-    data DATE,
-    temperatura_max DOUBLE,
-    precipitacao DOUBLE,
-    codigo_tempo INT,
-    data_extracao_arquivo DATE,
-    data_carga_bronze TIMESTAMP
-)
-USING DELTA
-COMMENT 'Tabela bronze com dados climáticos diários de {cidade_selecionada}'
-""")
+    origem_resumo = dados.agg(
+        {"temperatura_max": "sum", "precipitacao": "sum"}
+    ).first()
 
-print(f"Tabela {tabela_bronze} pronta")
+    bronze_periodo = spark.table(tabela).filter(
+        (col("cidade") == cidade)
+        & (col("data") >= lit(data_inicio).cast("date"))
+        & (col("data") <= lit(data_fim).cast("date"))
+    )
 
-# COMMAND ----------
-# MAGIC %md
-# MAGIC ## MERGE para Evitar Duplicação
+    bronze_resumo = bronze_periodo.agg(
+        {"temperatura_max": "sum", "precipitacao": "sum"}
+    ).first()
+    total_bronze = bronze_periodo.count()
 
-# COMMAND ----------
-# Criar view temporária com os novos dados
-df_exploded.createOrReplaceTempView("novos_dados")
+    soma_temp_origem = origem_resumo["sum(temperatura_max)"] or 0.0
+    soma_precip_origem = origem_resumo["sum(precipitacao)"] or 0.0
+    soma_temp_bronze = bronze_resumo["sum(temperatura_max)"] or 0.0
+    soma_precip_bronze = bronze_resumo["sum(precipitacao)"] or 0.0
 
-# Executar MERGE usando cidade e data como chave
-merge_query = f"""
-MERGE INTO {tabela_bronze} AS target
-USING novos_dados AS source
-ON target.cidade = source.cidade 
-   AND target.data = source.data
-WHEN MATCHED THEN
-  UPDATE SET
-    target.latitude = source.latitude,
-    target.longitude = source.longitude,
-    target.temperatura_max = source.temperatura_max,
-    target.precipitacao = source.precipitacao,
-    target.codigo_tempo = source.codigo_tempo,
-    target.data_extracao_arquivo = source.data_extracao_arquivo,
-    target.data_carga_bronze = source.data_carga_bronze
-WHEN NOT MATCHED THEN
-  INSERT (
-    cidade, latitude, longitude, data, 
-    temperatura_max, precipitacao, codigo_tempo,
-    data_extracao_arquivo, data_carga_bronze
-  )
-  VALUES (
-    source.cidade, source.latitude, source.longitude, source.data,
-    source.temperatura_max, source.precipitacao, source.codigo_tempo,
-    source.data_extracao_arquivo, source.data_carga_bronze
-  )
-"""
+    if (
+        total_bronze != total_origem
+        or abs(soma_temp_bronze - soma_temp_origem) >= 0.01
+        or abs(soma_precip_bronze - soma_precip_origem) >= 0.01
+    ):
+        raise RuntimeError(f"A conferência da Bronze não bateu para {cidade}.")
 
-spark.sql(merge_query)
-print("MERGE executado com sucesso")
+    print(
+        f"{cidade}: {total_bronze} linhas conferidas em {tabela}. "
+        f"Arquivo usado: {arquivo_recente.name}"
+    )
 
-# COMMAND ----------
-# MAGIC %md
-# MAGIC ## Verificar Resultado
 
-# COMMAND ----------
-# Contar registros na tabela
-contagem = spark.sql(f"SELECT COUNT(*) as total FROM {tabela_bronze}").collect()[0]['total']
-print(f"\nTotal de registros na tabela {tabela_bronze}: {contagem}")
+if cidade_param.upper() == "TODAS":
+    cidades_selecionadas = CIDADES
+else:
+    if cidade_param not in CIDADES:
+        raise ValueError(f"Cidade não reconhecida: {cidade_param}")
+    cidades_selecionadas = [cidade_param]
 
-# Mostrar amostra dos dados
-print("\nAmostra dos dados:")
-spark.sql(f"""
-SELECT 
-    cidade,
-    data,
-    temperatura_max,
-    precipitacao,
-    codigo_tempo,
-    data_extracao_arquivo
-FROM {tabela_bronze}
-ORDER BY data DESC
-LIMIT 10
-""").show()
-
-# COMMAND ----------
-# MAGIC %md
-# MAGIC ## Estatísticas da Carga
-
-# COMMAND ----------
-# Obter estatísticas da operação MERGE
-print(f"""
-{'='*60}
-RESUMO DA CARGA BRONZE
-{'='*60}
-Cidade: {cidade_selecionada}
-Tabela: {tabela_bronze}
-Arquivo processado: {arquivo_mais_recente.name}
-Linhas no arquivo: {df_exploded.count()}
-Total na tabela: {contagem}
-{'='*60}
-""")
-
-# Verificar período coberto
-periodo = spark.sql(f"""
-SELECT 
-    MIN(data) as data_min,
-    MAX(data) as data_max,
-    COUNT(DISTINCT data) as dias_distintos
-FROM {tabela_bronze}
-""").collect()[0]
-
-print(f"Período na tabela: {periodo['data_min']} a {periodo['data_max']}")
-print(f"Dias distintos: {periodo['dias_distintos']}")
+for cidade_atual in cidades_selecionadas:
+    carregar_cidade(cidade_atual)
