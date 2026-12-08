@@ -194,3 +194,35 @@ Os critérios adotados foram temperatura máxima acima de 35 °C para calor extr
 - Ambiente: Databricks Free Edition, Serverless.
 
 Os resultados acima foram obtidos nas execuções realizadas no workspace Databricks em 08/12/2026.
+
+
+### Decisão de escopo
+
+O projeto contempla as 27 capitais brasileiras, considerando o
+período de 01/01/2023 a 31/12/2025.
+
+A escolha permite comparar o comportamento climático das capitais
+ao longo de três anos completos.
+
+Cada capital possui 1.096 observações diárias esperadas:
+- 2023: 365 dias.
+- 2024: 366 dias.
+- 2025: 365 dias.
+
+Total esperado: 29.592 registros.
+
+A Bronze recebeu 29.592 registros e a Silver consolidou
+os mesmos 29.592 registros após as validações de qualidade.
+Nenhuma linha foi rejeitada na execução completa.
+
+
+
+### Perguntas respondidas pela Gold
+
+1. eventos_extremos_por_cidade_ano:
+Quantos dias de calor extremo e chuva forte cada capital
+registrou em cada ano?
+
+2. ranking_cidades_extremos:
+Quais capitais apresentaram maior frequência de calor extremo,
+chuvas fortes e eventos climáticos extremos no período analisado?
