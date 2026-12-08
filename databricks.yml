@@ -1,2 +1,10 @@
-bundle:  
-  name: lakehouse-clima  
+bundle:
+  name: lakehouse-clima
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true
