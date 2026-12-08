@@ -104,3 +104,93 @@ Os valores efetivos dessas conferências aparecem na saída dos notebooks durant
 - src/notebooks/03_analise_exploratoria.py: perfil exploratório da Bronze.
 - src/notebooks/04_silver.py: regras de qualidade, MERGE e teste de idempotência.
 - src/notebooks/05_gold.py: tabelas analíticas e conferências finais.
+
+
+## Resultados da execução validada
+
+Em 08/12/2026, executei o pipeline completo no Databricks Free Edition, utilizando o compute Serverless e os parâmetros:
+
+- cidade_execucao: TODAS
+- data_inicio: 2023-01-01
+- data_fim: 2025-12-31
+- Status da execução: SUCCEEDED
+
+### Cobertura dos dados
+
+Foram processados dados das 27 capitais brasileiras, de 01/01/2023 até 31/12/2025.
+
+A Silver contém 29.592 registros. Conferi a quantidade de dias de cada cidade em cada ano e não encontrei grupos incompletos.
+
+- 2023: 365 dias por capital.
+- 2024: 366 dias por capital.
+- 2025: 365 dias por capital.
+- Total: 29.592 observações diárias.
+
+### Resultado da Silver
+
+As cinco regras de qualidade foram avaliadas:
+
+| Regra | Violações |
+|---|---:|
+| Chave cidade/data nula | 0 |
+| Chave cidade/data duplicada | 0 |
+| Temperatura ou precipitação nula | 0 |
+| Precipitação negativa | 0 |
+| Data posterior ao dia da execução | 0 |
+
+Total na Bronze: 29.592 registros.
+
+Linhas rejeitadas: 0.
+
+Linhas encaminhadas à Silver: 29.592.
+
+### Teste de idempotência
+
+O notebook executou o mesmo MERGE duas vezes.
+
+Primeiro MERGE:
+- Inseridas: 29.589
+- Atualizadas: 0
+- Removidas: 0
+- Alteradas: 29.589
+
+Segundo MERGE:
+- Inseridas: 0
+- Atualizadas: 0
+- Removidas: 0
+- Alteradas: 0
+
+O primeiro MERGE inseriu 29.589 registros porque três registros de São Paulo já haviam sido gravados durante o teste inicial da cidade. Com isso, a tabela chegou aos 29.592 registros esperados.
+
+O segundo MERGE não alterou nenhum registro, comprovando a idempotência.
+
+### Conferência Bronze versus Silver
+
+| Indicador | Bronze | Silver |
+|---|---:|---:|
+| Registros | 29.592 | 29.592 |
+| Soma da temperatura máxima | 865.589,10 | 865.589,10 |
+| Soma da precipitação | 115.730,70 | 115.730,70 |
+
+As somas foram conferidas com tolerância para diferenças residuais de representação numérica em ponto flutuante.
+
+### Resultado da Gold
+
+Foram criadas duas tabelas analíticas:
+
+- `clima.gold.eventos_extremos_por_cidade_ano`: 81 registros.
+- `clima.gold.ranking_cidades_extremos`: 27 registros.
+
+As sete conferências implementadas no notebook Gold retornaram OK.
+
+Os critérios adotados foram temperatura máxima acima de 35 °C para calor extremo e precipitação diária acima de 50 mm para chuva forte.
+
+### Evidências de execução
+
+- Job: Lakehouse Clima.
+- Execução completa: Run ID 605501011240806.
+- Silver: execução concluída com sucesso.
+- Gold: execução concluída com sucesso.
+- Ambiente: Databricks Free Edition, Serverless.
+
+Os resultados acima foram obtidos nas execuções realizadas no workspace Databricks em 08/12/2026.
