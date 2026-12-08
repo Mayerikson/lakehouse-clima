@@ -21,8 +21,6 @@ resources:
           notebook_task:
             notebook_path: ../src/notebooks/01_extracao.py
             source: WORKSPACE
-            base_parameters:
-              cidade: "{{job.parameters.cidade_execucao}}"
 
         - task_key: bronze
           description: "Lê os arquivos da landing e atualiza uma tabela por cidade."
@@ -32,8 +30,6 @@ resources:
           notebook_task:
             notebook_path: ../src/notebooks/02_bronze.py
             source: WORKSPACE
-            base_parameters:
-              cidade: "{{job.parameters.cidade_execucao}}"
 
         - task_key: silver
           description: "Aplica as regras de qualidade e faz o MERGE da tabela consolidada."

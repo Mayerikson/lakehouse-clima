@@ -44,12 +44,11 @@ CIDADES = {
     "Macapá": (0.0349, -51.0694),
 }
 
-dbutils.widgets.dropdown("cidade", "TODAS", ["TODAS"] + list(CIDADES), "Cidade")
-dbutils.widgets.text("cidade_execucao", "TODAS", "Cidade do Job")
+dbutils.widgets.dropdown("cidade_execucao", "TODAS", ["TODAS"] + list(CIDADES), "Cidade")
 dbutils.widgets.text("data_inicio", "2023-01-01", "Data inicial")
 dbutils.widgets.text("data_fim", "2025-12-31", "Data final")
 
-cidade_param = dbutils.widgets.get("cidade").strip()
+cidade_param = dbutils.widgets.get("cidade_execucao").strip()
 data_inicio = dbutils.widgets.get("data_inicio").strip()
 data_fim = dbutils.widgets.get("data_fim").strip()
 

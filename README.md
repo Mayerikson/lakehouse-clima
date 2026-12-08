@@ -62,9 +62,9 @@ O Job executa as etapas nesta ordem:
 3. validação e MERGE na Silver;
 4. criação e conferência da Gold.
 
-Os parâmetros do Job são cidade_execucao, data_inicio e data_fim. O parâmetro cidade_execucao tem valor padrão TODAS. Nas tarefas de extração e Bronze, o parâmetro da tarefa cidade recebe o valor de cidade_execucao por uma referência dinâmica. Os períodos são propagados aos notebooks pelos widgets data_inicio e data_fim.
+Os parâmetros definidos no nível do Job são cidade_execucao, data_inicio e data_fim. O parâmetro cidade_execucao tem valor padrão TODAS. O Databricks disponibiliza os parâmetros do Job às tarefas de notebook como widgets com o mesmo nome; por isso, os notebooks de extração e Bronze leem cidade_execucao, data_inicio e data_fim diretamente.
 
-Os nomes são diferentes de propósito: quando um parâmetro do Job e um parâmetro da tarefa têm a mesma chave, o valor do Job prevalece. A configuração usa os dois níveis sem conflito.
+Não usamos notebook_task.base_parameters junto com o bloco parameters do Job. O Databricks Bundles não permite essa combinação no mesmo Job. A decisão é manter os parâmetros no nível do Job e consumir os mesmos nomes nos widgets das tarefas. Assim, os valores podem ser alterados a cada execução sem duplicar configuração.
 
 O Job não define job_clusters nem new_cluster porque o Free Edition trabalha com compute serverless. Os caminhos dos notebooks apontam para os arquivos .py do repositório.
 
@@ -80,9 +80,9 @@ Com a CLI do Databricks autenticada no workspace:
 
     databricks bundle validate -t dev
     databricks bundle deploy -t dev
-    databricks bundle run -t dev --params cidade_execucao=TODAS,data_inicio=2023-01-01,data_fim=2025-12-31 pipeline_clima
+    databricks bundle run -t dev pipeline_clima -- --cidade_execucao=TODAS --data_inicio=2023-01-01 --data_fim=2025-12-31
 
-Para testar apenas uma cidade, substitua TODAS pelo nome dela no parâmetro cidade_execucao.
+Para testar apenas uma cidade, substitua TODAS pelo nome dela no parâmetro cidade_execucao. Por exemplo, use "--cidade_execucao=São Paulo" para testar somente São Paulo.
 
 ## Conferências
 
